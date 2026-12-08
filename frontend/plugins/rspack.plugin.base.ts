@@ -6,6 +6,7 @@ import path from 'path'
 import { rspack } from '@rspack/core'
 import type { Configuration } from '@rspack/cli'
 import { MergeJsonLocalesPlugin } from '../MergeJsonLocalesPlugin'
+import { SourceMapSanitizerPlugin, sanitizeSourcePath } from '../SourceMapSanitizerPlugin'
 import { supportedLanguages } from '../src/lib/supportedLanguages'
 
 module.exports = function (env: any, argv: { hot?: boolean; mode: string | undefined }) {
@@ -136,10 +137,18 @@ module.exports = function (env: any, argv: { hot?: boolean; mode: string | undef
       ),
       isProduction && new CompressionPlugin({ algorithm: 'gzip' }),
       isProduction && new CompressionPlugin({ algorithm: 'brotliCompress', filename: '[path][base].br' }),
+      // Rewrite source map `sources` to stable, checkout-relative identifiers (and drop
+      // invalid/oversized standalone maps) before the compression plugins run, so the
+      // plain maps and their .gz/.br copies never carry build-machine absolute paths.
+      isProduction && new SourceMapSanitizerPlugin(path.resolve(__dirname, '..')),
     ].filter(Boolean),
     output: {
+      // Emit location-independent, root-relative source identifiers instead of the
+      // build machine's absolute paths. SourceMapSanitizerPlugin enforces the same
+      // guarantee for copied assets and inlined maps. Forward slashes keep identifiers
+      // identical across platforms.
       devtoolModuleFilenameTemplate: (info: { absoluteResourcePath: string }) =>
-        path.resolve(info.absoluteResourcePath).replaceAll('\\', '/'),
+        sanitizeSourcePath(path.resolve(info.absoluteResourcePath), path.resolve(__dirname, '..')),
       assetModuleFilename: 'assets/[name].[contenthash:8][ext][query]',
       filename: '[name].[contenthash:8].js',
       chunkFilename: '[name].[contenthash:8].js',
